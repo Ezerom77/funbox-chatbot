@@ -4,29 +4,142 @@ import {
   createProvider,
   createFlow,
   addKeyword,
-  utils,
+  EVENTS,
 } from "@builderbot/bot";
 import { MemoryDB as Database } from "@builderbot/bot";
 import { BaileysProvider as Provider } from "@builderbot/provider-baileys";
 
 const PORT = process.env.PORT ?? 3008;
 
-const discordFlow = addKeyword<Provider, Database>("doc").addAnswer(
-  [
-    "You can see the documentation here",
-    "📄 https://builderbot.app/docs \n",
-    "Do you want to continue? *yes*",
-  ].join("\n"),
-  { capture: true },
-  async (ctx, { gotoFlow, flowDynamic }) => {
-    if (ctx.body.toLocaleLowerCase().includes("yes")) {
-      return gotoFlow(registerFlow);
+// Flujo para la clase gratuita
+const freeClassFlow = addKeyword<Provider, Database>([
+  "si, quiero mi clase",
+  "clase gratuita",
+])
+  .addAnswer(
+    "¡Excelente! Por favor, envíame los siguientes datos para la reserva.",
+    {}
+  )
+  .addAnswer(
+    "Tu nombre completo:",
+    { capture: true },
+    async (ctx, { state }) => {
+      await state.update({ nombre: ctx.body });
     }
-    await flowDynamic("Thanks!");
-    return;
-  }
-);
+  )
+  .addAnswer(
+    "Tu fecha de nacimiento:",
+    { capture: true },
+    async (ctx, { state }) => {
+      await state.update({ fechaNac: ctx.body });
+    }
+  )
+  .addAnswer(
+    "Tu número de teléfono:",
+    { capture: true },
+    async (ctx, { state }) => {
+      await state.update({ telefono: ctx.body });
+    }
+  )
+  .addAnswer(
+    "Tu email:",
+    { capture: true },
+    async (ctx, { state, endFlow }) => {
+      await state.update({ email: ctx.body });
+    },
+    [] // Empty flow array since offerInfoFlow is not yet defined
+  )
+  .addAnswer(
+    "¿Que dia preferis: Lunes, miércoles o viernes?",
+    { capture: true },
+    async (ctx, { state, endFlow }) => {
+      await state.update({ diaClase: ctx.body });
+    },
+    [] // Empty flow array since offerInfoFlow is not yet defined
+  )
+  .addAnswer(
+    "¿y en que horario? puede ser a las 11hs, a las 18hs o a las 19hs.",
+    { capture: true },
+    async (ctx, { state, endFlow }) => {
+      await state.update({ horaClase: ctx.body });
+      const finalData = state.getMyState();
+      console.log("Datos de reserva:", finalData);
+      return endFlow(
+        `¡Listo! Tu reserva está hecha para el ${finalData.diaClase} a las ${finalData.horaClase}.\n¡Nos vemos!.`
+      );
+    },
+    [] // Empty flow array since offerInfoFlow is not yet defined
+  );
 
+// Flujo para ofrecer la información y la clase de prueba
+const offerInfoFlow = addKeyword<Provider, Database>(["si"])
+  .addAnswer(["¡Perfecto! ahi van"])
+
+  .addAnswer(`Acá tenes nuestros planes`, { media: "./assets/planes.jpg" })
+  .addAnswer(`Estos son nuestros horarios`, { media: "./assets/horarios.jpg" })
+  .addAnswer(`y un video para que nos conozcas mejor.`, {
+    media: join(process.cwd(), "assets", "2video.mp4"),
+  })
+
+  .addAnswer(
+    ["¿Te gustaría recibir una clase de prueba gratuita? (responde si o no)"],
+    { capture: true, delay: 1000 },
+    async (ctx, { gotoFlow }) => {
+      if (ctx.body.toLocaleLowerCase().includes("si")) {
+        return gotoFlow(freeClassFlow);
+      }
+    }
+  );
+
+// Flujo para las preguntas iniciales
+const initialQuestionsFlow = addKeyword<Provider, Database>(["dale", "si"])
+  .addAnswer(
+    "¿Dónde nos conociste?",
+    { capture: true },
+    async (ctx, { state }) => {
+      console.log("ctx.body (dondeConocio):", ctx.body);
+      await state.update({ dondeConocio: ctx.body });
+    }
+  )
+  .addAnswer("¿De qué zona sos?", { capture: true }, async (ctx, { state }) => {
+    console.log("ctx.body (zona):", ctx.body);
+    await state.update({ zona: ctx.body });
+  })
+  .addAnswer(
+    "¿Cuándo fue la última vez que entrenaste?",
+    { capture: true },
+    async (ctx, { state, flowDynamic }) => {
+      console.log("ctx.body (ultimaVezEntreno):", ctx.body);
+      await state.update({ ultimaVezEntreno: ctx.body });
+      const data = (await state.getMyState()) || {}; // Asegura que data sea un objeto vacío si state.get() devuelve undefined/null
+      console.log("Datos del usuario (después de state.get()):", data);
+
+      if (!data) {
+        console.error(
+          "Error: 'data' es undefined o null después de state.get()"
+        );
+        // Puedes añadir un fallBack o un mensaje de error al usuario aquí si lo deseas
+        return;
+      }
+
+      await flowDynamic(
+        `¡Muchas gracias por la información! Ahora, ¿te gustaría recibir nuestros planes, horarios y un video breve del gimnasio? (responde "si" o "no")`
+      );
+    }
+  )
+  .addAnswer("", { capture: true }, async (ctx, { gotoFlow, fallBack }) => {
+    console.log("ctx.body en addAnswer final:", ctx.body);
+    const response = ctx.body?.toLowerCase() ?? "";
+    if (response.includes("si")) {
+      return gotoFlow(offerInfoFlow);
+    } else if (response.includes("no")) {
+      return fallBack("Gracias por tu tiempo. ¡Que tengas un excelente día!");
+    }
+    return fallBack("Por favor, responde 'si' o 'no'.");
+  });
+
+// Flujo de bienvenida modificado
+const welcomeDefault = addKeyword(EVENTS.WELCOME).addAnswer("Ey! Hola!");
 const welcomeFlow = addKeyword<Provider, Database>([
   "hi",
   "hello",
@@ -36,125 +149,37 @@ const welcomeFlow = addKeyword<Provider, Database>([
   "buenas noches",
   "como estás",
 ])
+  .addAnswer([
+    `¡Hola! ¡Gracias por comunicarte con Funbox!\nPara ayudarte mejor, me gustaría hacerte algunas preguntas para conocerte mejor.`,
+  ])
   .addAnswer(
-    `¡Hola! ¡Te damos la bienvenida a Funbox!
-
-Estamos emocionados de que nos visites. en FunBox, transformamos tu cuerpo y mente con nuestro sistema único que combina la diversión del boxeo y la eficiencia del entrenamiento funcional. Es la manera perfecta de liberar el estrés y llenarte de energía.
-
-¡Reserva tu clase de prueba gratuita y descubre todo lo que tenemos para ofrecerte en nuestro exclusivo espacio de entrenamiento en Buenos Aires!
-
-¡Te esperamos para que vivas una experiencia increíble!`
-  )
-  .addAnswer(
-    [
-      "Me gustaria hacerte algunas preguntas para conocerte mejor",
-      "👉 si estas de acuerdo responde *Dale*",
-    ].join("\n"),
-    { delay: 800, capture: true },
-    async (ctx, { fallBack }) => {
-      if (!ctx.body.toLocaleLowerCase().includes("dale")) {
-        return fallBack("You should type *doc*");
+    "👉 Si estás de acuerdo, responde *Dale*",
+    { capture: true, delay: 1000 },
+    async (ctx, { gotoFlow, fallBack }) => {
+      if (ctx.body.toLocaleLowerCase().includes("dale")) {
+        return gotoFlow(initialQuestionsFlow);
       }
-      return;
-    },
-    [discordFlow]
+      return fallBack("Debes responder *Dale* para continuar.");
+    }
   );
 
-const registerFlow = addKeyword<Provider, Database>(
-  utils.setEvent("REGISTER_FLOW")
-)
-  .addAnswer(
-    `¿Cual es tu nombre?`,
-    { capture: true },
-    async (ctx, { state }) => {
-      await state.update({ name: ctx.body });
-    }
-  )
-  .addAnswer(
-    "¿Cuantos años tenes?",
-    { capture: true },
-    async (ctx, { state }) => {
-      await state.update({ age: ctx.body });
-    }
-  )
-  .addAction(async (_, { flowDynamic, state }) => {
-    await flowDynamic(
-      `Gracias, ${state.get(
-        "name"
-      )}, Muchsa gracias por tu respuesta!: Your age: ${state.get("age")}`
-    );
-  });
-
-const fullSamplesFlow = addKeyword<Provider, Database>([
-  "samples",
-  utils.setEvent("SAMPLES"),
-])
-  .addAnswer(`💪 I'll send you a lot files...`)
-  .addAnswer(`Send image from Local`, {
-    media: join(process.cwd(), "assets", "sample.png"),
-  })
-  .addAnswer(`Send video from URL`, {
-    media:
-      "https://media.giphy.com/media/v1.Y2lkPTc5MGI3NjExYTJ0ZGdjd2syeXAwMjQ4aWdkcW04OWlqcXI3Ynh1ODkwZ25zZWZ1dCZlcD12MV9pbnRlcm5hbF9naWZfYnlfaWQmY3Q9Zw/LCohAb657pSdHv0Q5h/giphy.mp4",
-  })
-  .addAnswer(`Send audio from URL`, {
-    media: "https://cdn.freesound.org/previews/728/728142_11861866-lq.mp3",
-  })
-  .addAnswer(`Send file from URL`, {
-    media:
-      "https://www.w3.org/WAI/ER/tests/xhtml/testfiles/resources/pdf/dummy.pdf",
-  });
-
 const main = async () => {
-  const adapterFlow = createFlow([welcomeFlow, registerFlow, fullSamplesFlow]);
+  const adapterFlow = createFlow([
+    welcomeDefault,
+    welcomeFlow,
+    initialQuestionsFlow,
+    offerInfoFlow,
+    freeClassFlow,
+  ]);
 
   const adapterProvider = createProvider(Provider);
   const adapterDB = new Database();
 
-  const { handleCtx, httpServer } = await createBot({
+  const { httpServer } = await createBot({
     flow: adapterFlow,
     provider: adapterProvider,
     database: adapterDB,
   });
-
-  adapterProvider.server.post(
-    "/v1/messages",
-    handleCtx(async (bot, req, res) => {
-      const { number, message, urlMedia } = req.body;
-      await bot.sendMessage(number, message, { media: urlMedia ?? null });
-      return res.end("sended");
-    })
-  );
-
-  adapterProvider.server.post(
-    "/v1/register",
-    handleCtx(async (bot, req, res) => {
-      const { number, name } = req.body;
-      await bot.dispatch("REGISTER_FLOW", { from: number, name });
-      return res.end("trigger");
-    })
-  );
-
-  adapterProvider.server.post(
-    "/v1/samples",
-    handleCtx(async (bot, req, res) => {
-      const { number, name } = req.body;
-      await bot.dispatch("SAMPLES", { from: number, name });
-      return res.end("trigger");
-    })
-  );
-
-  adapterProvider.server.post(
-    "/v1/blacklist",
-    handleCtx(async (bot, req, res) => {
-      const { number, intent } = req.body;
-      if (intent === "remove") bot.blacklist.remove(number);
-      if (intent === "add") bot.blacklist.add(number);
-
-      res.writeHead(200, { "Content-Type": "application/json" });
-      return res.end(JSON.stringify({ status: "ok", number, intent }));
-    })
-  );
 
   httpServer(+PORT);
 };
